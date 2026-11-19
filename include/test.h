@@ -54,7 +54,7 @@ void t_expect_p(int passed, const char *file, const char *func, int line, const 
 
 void t_expect_str(int passed, const char *file, const char *func, int line, const char *act, const char *exp);
 void t_expect_strn(int passed, const char *file, const char *func, int line, const char *act, const char *exp, size_t len);
-void t_expect_fmt(int passed, const char *file, const char *func, int line, const char *act, unsigned int cnt, ...);
+void t_expect_fmt(int passed, const char *file, const char *func, int line, const char *act, ...);
 
 void t_expect_wstr(int passed, const char *file, const char *func, int line, const wchar_t *act, const wchar_t *exp);
 void t_expect_wstrn(int passed, const char *file, const char *func, int line, const wchar_t *act, const wchar_t *exp, size_t len);
@@ -225,7 +225,7 @@ int t_expect_fstr_end(int passed, const char *file, const char *func, int line);
 
 #define EXPECT_FMT(_str, _cnt, ...)                                                                                                        \
 	if ((_cnt) != t_scan(_str, __VA_ARGS__)) {                                                                                         \
-		t_expect_fmt(_passed, __FILE__, __func__, __LINE__, _str, _cnt, __VA_ARGS__);                                              \
+		t_expect_fmt(_passed, __FILE__, __func__, __LINE__, _str, __VA_ARGS__);                                                    \
 		_passed = 0;                                                                                                               \
 	}
 

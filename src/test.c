@@ -831,10 +831,10 @@ void t_expect_strn(int passed, const char *file, const char *func, int line, con
 	print_str(passed, file, func, line, act, exp, MIN(len, act == NULL ? 0 : t_strlen(act)), exp == NULL ? 0 : t_strlen(exp));
 }
 
-void t_expect_fmt(int passed, const char *file, const char *func, int line, const char *act, unsigned int cnt, ...)
+void t_expect_fmt(int passed, const char *file, const char *func, int line, const char *act, ...)
 {
 	va_list args;
-	va_start(args, cnt);
+	va_start(args, act);
 	const char *exp = va_arg(args, const char *);
 	va_end(args);
 

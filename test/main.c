@@ -1073,7 +1073,7 @@ TEST(t_expect_fmt_null)
 	unsigned int u = 0;
 
 	t_set_data(tmp);
-	t_expect_fmt(0, NULL, NULL, 0, "%u", 1, &u);
+	t_expect_fmt(0, NULL, NULL, 0, "%u", &u);
 	t_set_data(data);
 	EXPECT_STR(buf,
 		   "│ " CR CW "\n"
