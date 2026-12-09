@@ -456,6 +456,28 @@ TEST(t_start_end)
 	END;
 }
 
+static int fail_teardown(void *priv)
+{
+	(void)priv;
+	return 1;
+}
+
+TEST(t_end_failed_teardown)
+{
+	START;
+	char buf[256] = {0};
+	tdata_t data  = t_get_data();
+	tdata_t tmp   = {.dst = DST_BUF(buf), .teardown = fail_teardown};
+	t_set_data(tmp);
+	int result = t_end(1, "file", "test_func", 0);
+	tmp	   = t_get_data();
+	t_set_data(data);
+	EXPECT_EQ(result, 1);
+	EXPECT_EQ(tmp.failed, 1);
+	EXPECT_EQ(tmp.passed, 0);
+	END;
+}
+
 TEST(t_end_leak)
 {
 	START;
@@ -1460,6 +1482,7 @@ TEST(ctest)
 	RUN(t_priv);
 	RUN(t_setup_teardown);
 	RUN(t_start_end);
+	RUN(t_end_failed_teardown);
 	RUN(t_end_leak);
 	RUN(t_cstart_cend);
 	RUN(t_sstart);

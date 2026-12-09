@@ -384,8 +384,9 @@ void t_start(void)
 
 int t_end(int passed, const char *file, const char *func, int line)
 {
-	if (s_data.teardown) {
-		s_data.teardown(s_data.priv);
+	if (s_data.teardown && s_data.teardown(s_data.priv)) {
+		t_expect_ch(passed, file, func, line, "teardown failed");
+		passed = 0;
 	}
 
 	if (!passed) {
