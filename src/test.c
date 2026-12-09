@@ -151,9 +151,9 @@ static void t_filter(int argc, char **argv)
 		free(s_data.filter_matched);
 	}
 
-	s_data.filter_argc    = argc;
-	s_data.filter_argv    = argv;
-	s_data.filter_matched = NULL;
+	s_data.filter_argc	    = argc;
+	s_data.filter_argv	    = argv;
+	s_data.filter_matched	    = NULL;
 	s_data.scope.filter_run_all = 0;
 
 	if (argc > 0) {
@@ -634,6 +634,15 @@ static void print_values(int passed, const char *file, const char *func, int lin
 	}
 
 	t_printf(")");
+}
+
+int t_require_ok(int passed, const char *file, const char *func, int line, const char *call, int status)
+{
+	if (status != 0) {
+		print_header(passed, file, func, line);
+		t_printf("%s returned %d (expected 0)\033[0m\n", call, status);
+	}
+	return status;
 }
 
 void t_expect_ch(int passed, const char *file, const char *func, int line, const char *check)

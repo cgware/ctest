@@ -469,6 +469,37 @@ static int probe_teardown(void *priv)
 	return probe->teardown_result;
 }
 
+TEST(fixture_prerequisite)
+{
+	START;
+	fixture_probe_t *probe = t_get_priv();
+	REQUIRE_OK(probe_setup(probe));
+	probe->bodies++;
+	END;
+}
+
+TESTP(t_require_ok, int status, const char *diagnostic)
+{
+	START;
+	tdata_t saved	      = t_get_data();
+	char report[512]      = {0};
+	fixture_probe_t probe = {.setup_result = status};
+	t_set_data((tdata_t){.dst = DST_BUF(report)});
+	t_set_fixture((t_fixture_t){.teardown = probe_teardown, .priv = &probe});
+	int result  = t_run(test_fixture_prerequisite, 1);
+	tdata_t run = t_get_data();
+	t_set_data(saved);
+
+	EXPECT_EQ(probe.setups, 1);
+	EXPECT_EQ(probe.bodies, status == 0);
+	EXPECT_EQ(probe.teardowns, 1);
+	EXPECT_EQ(result, status != 0);
+	EXPECT_EQ(run.failed, status != 0);
+	EXPECT_EQ(run.passed, status == 0);
+	EXPECT_NOT_NULL(strstr(report, diagnostic));
+	END;
+}
+
 TESTP(fixture_parameter, int fail)
 {
 	START;
@@ -1632,6 +1663,9 @@ TEST(ctest)
 	RUN(t_filter_finish_unmatched);
 	RUN(t_priv);
 	RUN(t_setup_teardown);
+	RUNP_NAMED(t_require_ok, "success", 0, "PASS fixture_prerequisite");
+	RUNP_NAMED(t_require_ok, "positive_status", 7, "probe_setup(probe) returned 7 (expected 0)");
+	RUNP_NAMED(t_require_ok, "negative_status", -3, "probe_setup(probe) returned -3 (expected 0)");
 	RUN(t_start_end);
 	RUNP_NAMED(t_run_setup_failure, "cleanup_succeeds", 0);
 	RUNP_NAMED(t_run_setup_failure, "cleanup_fails", 1);

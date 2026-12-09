@@ -58,6 +58,8 @@ int t_strncmp(const char *act, const char *exp, size_t len);
 int t_wstrcmp(const wchar_t *act, const wchar_t *exp);
 int t_wstrncmp(const wchar_t *act, const wchar_t *exp, size_t len);
 
+int t_require_ok(int passed, const char *file, const char *func, int line, const char *call, int status);
+
 void t_expect_ch(int passed, const char *file, const char *func, int line, const char *check);
 
 void t_expect_g(int passed, const char *file, const char *func, int line, const char *act, size_t act_size, const char *exp,
@@ -102,6 +104,14 @@ int t_expect_fstr_end(int passed, const char *file, const char *func, int line);
 // Test end
 #define END return RES
 
+/* A nonzero status ends the case and runs fixture teardown. */
+#define REQUIRE_OK(_call)                                                                                                                  \
+	do {                                                                                                                               \
+		if (t_require_ok(_passed, __FILE__, __func__, __LINE__, #_call, (_call))) {                                                \
+			return t_end(0, __FILE__, __func__, __LINE__);                                                                     \
+		}                                                                                                                          \
+	} while (0)
+
 // Callback start
 #define CSTART                                                                                                                             \
 	int _passed = 1;                                                                                                                   \
@@ -131,9 +141,9 @@ int t_expect_fstr_end(int passed, const char *file, const char *func, int line);
 		}                                                                                                                          \
 	} while (0)
 
-#define T_RUN(_fn, _call) T_RUN_NAMED(#_fn, _call)
-#define RUN(_fn)	  T_RUN(_fn, test_##_fn())
-#define RUNP(_fn, ...)	  T_RUN(_fn, test_##_fn(__VA_ARGS__))
+#define T_RUN(_fn, _call)	     T_RUN_NAMED(#_fn, _call)
+#define RUN(_fn)		     T_RUN(_fn, test_##_fn())
+#define RUNP(_fn, ...)		     T_RUN(_fn, test_##_fn(__VA_ARGS__))
 #define RUNP_NAMED(_fn, _label, ...) T_RUN_NAMED(#_fn "_" _label, test_##_fn(__VA_ARGS__))
 
 // Subtests end
