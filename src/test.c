@@ -1,6 +1,5 @@
-#include "test.h"
+#include "test_priv.h"
 
-#include "mem_stats.h"
 #include "platform.h"
 
 #include <inttypes.h>
@@ -29,28 +28,6 @@
   (byte & 0x02 ? '1' : '0'), \
   (byte & 0x01 ? '1' : '0')
 // clang-format on
-
-typedef struct tdata_s {
-	void *priv;
-	setup_fn setup;
-	setup_fn teardown;
-	dst_t dst;
-	wdst_t wdst;
-	long long passed;
-	long long failed;
-	int depth;
-	char *buf;
-	size_t buf_size;
-	size_t buf_len;
-	const char *exp;
-	size_t exp_len;
-	size_t mem;
-	mem_stats_t mem_stats;
-	int filter_argc;
-	char **filter_argv;
-	char *filter_matched;
-	int filter_run_all;
-} tdata_t;
 
 static tdata_t s_data;
 
@@ -96,19 +73,24 @@ static size_t t_wprintf(const wchar_t *fmt, ...)
 	return ret;
 }
 
+void t_set_fixture(t_fixture_t fixture)
+{
+	s_data.scope.fixture = fixture;
+}
+
 void t_set_priv(void *priv)
 {
-	s_data.priv = priv;
+	s_data.scope.fixture.priv = priv;
 }
 
 void t_setup(setup_fn setup)
 {
-	s_data.setup = setup;
+	s_data.scope.fixture.setup = setup;
 }
 
 void t_teardown(teardown_fn teardown)
 {
-	s_data.teardown = teardown;
+	s_data.scope.fixture.teardown = teardown;
 }
 
 dst_t t_set_dst(dst_t dst)
@@ -127,7 +109,7 @@ wdst_t t_set_wdst(wdst_t dst)
 
 void *t_get_priv(void)
 {
-	return s_data.priv;
+	return s_data.scope.fixture.priv;
 }
 
 static inline int pur(void)
@@ -172,7 +154,7 @@ static void t_filter(int argc, char **argv)
 	s_data.filter_argc    = argc;
 	s_data.filter_argv    = argv;
 	s_data.filter_matched = NULL;
-	s_data.filter_run_all = 0;
+	s_data.scope.filter_run_all = 0;
 
 	if (argc > 0) {
 		s_data.filter_matched = calloc((size_t)argc, sizeof(*s_data.filter_matched));
@@ -295,7 +277,7 @@ static int t_should_run(const char *name)
 		return 1;
 	}
 
-	int run = s_data.filter_run_all;
+	int run = s_data.scope.filter_run_all;
 
 	for (int i = 0; i < s_data.filter_argc; i++) {
 		const char *filter = s_data.filter_argv[i];
@@ -321,24 +303,39 @@ int t_enter(const char *name)
 		return -1;
 	}
 
-	int filter_run_all = s_data.filter_run_all;
+	int state = s_data.scope.filter_run_all;
 	if (name != NULL) {
 		for (int i = 0; i < s_data.filter_argc; i++) {
 			if (t_starts_with(name, s_data.filter_argv[i]) && !t_filter_has_child(i)) {
-				s_data.filter_run_all = 1;
+				s_data.scope.filter_run_all = 1;
 				break;
 			}
 		}
 	}
-
-	return filter_run_all;
+	return state;
 }
 
 void t_leave(int state)
 {
 	if (state >= 0) {
-		s_data.filter_run_all = state;
+		s_data.scope.filter_run_all = state;
 	}
+}
+
+int t_scope_enter(t_scope_t *saved, const char *name)
+{
+	*saved = s_data.scope;
+	if (t_enter(name) < 0) {
+		return 0;
+	}
+
+	s_data.scope.name = name;
+	return 1;
+}
+
+void t_scope_leave(const t_scope_t *saved)
+{
+	s_data.scope = *saved;
 }
 
 int t_run_named(test_fn fn, const char *name, int print)
@@ -346,8 +343,8 @@ int t_run_named(test_fn fn, const char *name, int print)
 	dst_t dst   = {0};
 	wdst_t wdst = {0};
 
-	int state = t_enter(name);
-	if (state < 0) {
+	t_scope_t saved;
+	if (!t_scope_enter(&saved, name)) {
 		return -1;
 	}
 
@@ -358,7 +355,7 @@ int t_run_named(test_fn fn, const char *name, int print)
 
 	int ret = fn();
 
-	t_leave(state);
+	t_scope_leave(&saved);
 
 	if (print == 0) {
 		t_set_dst(dst);
@@ -373,18 +370,21 @@ int t_run(test_fn fn, int print)
 	return t_run_named(fn, NULL, print);
 }
 
-void t_start(void)
+int t_start(void)
 {
 	s_data.mem = s_data.mem_stats.mem;
 
-	if (s_data.setup) {
-		s_data.setup(s_data.priv);
-	}
+	return s_data.scope.fixture.setup ? s_data.scope.fixture.setup(s_data.scope.fixture.priv) : 0;
+}
+
+static const char *t_display_name(const char *func)
+{
+	return s_data.scope.name ? s_data.scope.name : func + sizeof(TEST_PREFIX) - 1;
 }
 
 int t_end(int passed, const char *file, const char *func, int line)
 {
-	if (s_data.teardown && s_data.teardown(s_data.priv)) {
+	if (s_data.scope.fixture.teardown && s_data.scope.fixture.teardown(s_data.scope.fixture.priv)) {
 		t_expect_ch(passed, file, func, line, "teardown failed");
 		passed = 0;
 	}
@@ -400,7 +400,7 @@ int t_end(int passed, const char *file, const char *func, int line)
 	pvr();
 
 	if (s_data.mem != s_data.mem_stats.mem) {
-		t_printf("\033[0;31mLEAK %s\033[0m\n", func + sizeof(TEST_PREFIX) - 1);
+		t_printf("\033[0;31mLEAK %s\033[0m\n", t_display_name(func));
 
 		for (int i = 0; i < s_data.depth; i++) {
 			pv();
@@ -413,7 +413,7 @@ int t_end(int passed, const char *file, const char *func, int line)
 		return 1;
 	}
 
-	t_printf("\033[0;32mPASS %s\033[0m\n", func + sizeof(TEST_PREFIX) - 1);
+	t_printf("\033[0;32mPASS %s\033[0m\n", t_display_name(func));
 
 	s_data.passed++;
 	return 0;
@@ -445,7 +445,7 @@ void t_sstart(const char *func)
 		pvr();
 	}
 
-	t_printf("%s\n", func + sizeof(TEST_PREFIX) - 1);
+	t_printf("%s\n", t_display_name(func));
 	s_data.depth++;
 }
 
@@ -541,7 +541,7 @@ static void print_header(int passed, const char *file, const char *func, int lin
 			pv();
 		}
 		pvr();
-		t_printf("\033[0;31mFAIL %s\033[0m\n", func + sizeof(TEST_PREFIX) - 1);
+		t_printf("\033[0;31mFAIL %s\033[0m\n", t_display_name(func));
 	}
 
 	for (int i = 0; i < s_data.depth; i++) {

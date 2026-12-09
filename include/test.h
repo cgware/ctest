@@ -12,12 +12,27 @@ int t_finish(void);
 typedef int (*test_fn)(void);
 int t_run(test_fn fn, int print);
 int t_run_named(test_fn fn, const char *name, int print);
-int t_enter(const char *name);
-void t_leave(int state);
-
 typedef int (*setup_fn)(void *priv);
 typedef int (*teardown_fn)(void *priv);
 
+typedef struct {
+	setup_fn setup;
+	teardown_fn teardown;
+	void *priv;
+} t_fixture_t;
+
+typedef struct {
+	t_fixture_t fixture;
+	const char *name;
+	int filter_run_all;
+} t_scope_t;
+
+int t_enter(const char *name);
+void t_leave(int state);
+int t_scope_enter(t_scope_t *saved, const char *name);
+void t_scope_leave(const t_scope_t *saved);
+
+void t_set_fixture(t_fixture_t fixture);
 void t_set_priv(void *priv);
 void t_setup(setup_fn setup);
 void t_teardown(teardown_fn teardown);
@@ -27,7 +42,7 @@ wdst_t t_set_wdst(wdst_t dst);
 
 void *t_get_priv(void);
 
-void t_start(void);
+int t_start(void);
 int t_end(int passed, const char *file, const char *func, int line);
 
 void t_cstart(void);
@@ -76,7 +91,10 @@ int t_expect_fstr_end(int passed, const char *file, const char *func, int line);
 // Test start
 #define START                                                                                                                              \
 	int _passed = 1;                                                                                                                   \
-	t_start()
+	if (t_start()) {                                                                                                                   \
+		t_expect_ch(1, __FILE__, __func__, __LINE__, "setup failed");                                                              \
+		return t_end(0, __FILE__, __func__, __LINE__);                                                                             \
+	}
 
 // Test result
 #define RES t_end(_passed, __FILE__, __func__, __LINE__)
@@ -99,21 +117,24 @@ int t_expect_fstr_end(int passed, const char *file, const char *func, int line);
 	t_sstart(__func__)
 
 // Run test
-#define T_RUN(_fn, _call)                                                                                                                  \
+#define T_RUN_NAMED(_name, _call)                                                                                                          \
 	do {                                                                                                                               \
-		int _t_state = t_enter(#_fn);                                                                                              \
-		int _t_ret   = _t_state >= 0 ? (_call) : -1;                                                                               \
-		t_leave(_t_state);                                                                                                         \
-		if (_t_ret > 0) {                                                                                                          \
-			_sfailed++;                                                                                                        \
-		} else if (_t_ret == 0) {                                                                                                  \
-			_spassed++;                                                                                                        \
+		t_scope_t _t_saved;                                                                                                        \
+		if (t_scope_enter(&_t_saved, _name)) {                                                                                     \
+			int _t_ret = (_call);                                                                                              \
+			t_scope_leave(&_t_saved);                                                                                          \
+			if (_t_ret > 0) {                                                                                                  \
+				_sfailed++;                                                                                                \
+			} else if (_t_ret == 0) {                                                                                          \
+				_spassed++;                                                                                                \
+			}                                                                                                                  \
 		}                                                                                                                          \
 	} while (0)
 
-#define RUN(_fn) T_RUN(_fn, test_##_fn())
-
-#define RUNP(_fn, ...) T_RUN(_fn, test_##_fn(__VA_ARGS__))
+#define T_RUN(_fn, _call) T_RUN_NAMED(#_fn, _call)
+#define RUN(_fn)	  T_RUN(_fn, test_##_fn())
+#define RUNP(_fn, ...)	  T_RUN(_fn, test_##_fn(__VA_ARGS__))
+#define RUNP_NAMED(_fn, _label, ...) T_RUN_NAMED(#_fn "_" _label, test_##_fn(__VA_ARGS__))
 
 // Subtests end
 #define SEND return t_send(_spassed, _sfailed)

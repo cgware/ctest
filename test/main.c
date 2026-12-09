@@ -1,36 +1,10 @@
-#include "mem_stats.h"
-#include "test.h"
+#include "test_priv.h"
 #include "type.h"
 
 #include <memory.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-typedef struct tdata_s {
-	void *priv;
-	setup_fn setup;
-	setup_fn teardown;
-	dst_t dst;
-	wdst_t wdst;
-	long long passed;
-	long long failed;
-	int depth;
-	char *buf;
-	size_t buf_size;
-	size_t buf_len;
-	const char *exp;
-	size_t exp_len;
-	size_t mem;
-	mem_stats_t mem_stats;
-	int filter_argc;
-	char **filter_argv;
-	char *filter_matched;
-	int filter_run_all;
-} tdata_t;
-
-extern tdata_t t_get_data(void);
-extern void t_set_data(tdata_t data);
 
 #define CW "\033[0m"
 #define CR "\033[0;31m"
@@ -75,7 +49,7 @@ TEST(t_init_args)
 	base.filter_argc    = 0;
 	base.filter_argv    = NULL;
 	base.filter_matched = NULL;
-	base.filter_run_all = 0;
+	base.scope.filter_run_all = 0;
 
 	char *args[] = {"ctest", "missing"};
 
@@ -198,7 +172,7 @@ static void t_test_filter(int argc, char **argv)
 	data.filter_argc    = argc;
 	data.filter_argv    = argv;
 	data.filter_matched = NULL;
-	data.filter_run_all = 0;
+	data.scope.filter_run_all = 0;
 
 	if (argc > 0) {
 		data.filter_matched = calloc((size_t)argc, sizeof(*data.filter_matched));
@@ -260,7 +234,7 @@ TEST(t_run_filter_suite)
 	tmp.filter_argc	   = 0;
 	tmp.filter_argv	   = NULL;
 	tmp.filter_matched = NULL;
-	tmp.filter_run_all = 0;
+	tmp.scope.filter_run_all = 0;
 
 	t_filter_calls = 0;
 	t_filter_skips = 0;
@@ -299,7 +273,7 @@ TEST(t_run_filter_suite_child)
 	tmp.filter_argc	   = 0;
 	tmp.filter_argv	   = NULL;
 	tmp.filter_matched = NULL;
-	tmp.filter_run_all = 0;
+	tmp.scope.filter_run_all = 0;
 
 	t_filter_calls = 0;
 	t_filter_skips = 0;
@@ -338,7 +312,7 @@ TEST(t_run_filter_parent)
 	tmp.filter_argc	   = 0;
 	tmp.filter_argv	   = NULL;
 	tmp.filter_matched = NULL;
-	tmp.filter_run_all = 0;
+	tmp.scope.filter_run_all = 0;
 
 	t_filter_calls = 0;
 	t_set_data(tmp);
@@ -353,6 +327,48 @@ TEST(t_run_filter_parent)
 	t_test_filter(0, NULL);
 	t_set_data(data);
 
+	END;
+}
+
+TEST(t_leave_restores_parent_filter)
+{
+	START;
+	tdata_t saved	= t_get_data();
+	char *filters[] = {"selected"};
+	char matched	= 0;
+	t_set_data((tdata_t){.filter_argc = 1, .filter_argv = filters, .filter_matched = &matched});
+
+	int parent = t_enter("selected");
+	int child  = t_enter("child");
+	t_leave(child);
+	int sibling = t_enter("sibling");
+	t_leave(sibling);
+	t_leave(parent);
+	int outside = t_enter("outside");
+	t_set_data(saved);
+
+	EXPECT_EQ(parent, 0);
+	EXPECT_EQ(child, 1);
+	EXPECT_EQ(sibling, 1);
+	EXPECT_EQ(outside, -1);
+	END;
+}
+
+TEST(t_leave_skipped_case)
+{
+	START;
+	tdata_t saved	= t_get_data();
+	char *filters[] = {"selected"};
+	char matched	= 0;
+	t_set_data((tdata_t){.filter_argc = 1, .filter_argv = filters, .filter_matched = &matched});
+
+	int skipped = t_enter("other");
+	t_leave(skipped);
+	int selected = t_enter("selected");
+	t_set_data(saved);
+
+	EXPECT_EQ(skipped, -1);
+	EXPECT_EQ(selected, 0);
 	END;
 }
 
@@ -374,7 +390,7 @@ TEST(t_filter_finish_unmatched)
 	tmp.filter_argc	   = 0;
 	tmp.filter_argv	   = NULL;
 	tmp.filter_matched = NULL;
-	tmp.filter_run_all = 0;
+	tmp.scope.filter_run_all = 0;
 
 	t_set_data(tmp);
 	t_test_filter(1, args + 1);
@@ -433,6 +449,138 @@ TEST(t_setup_teardown)
 	END;
 }
 
+typedef struct fixture_probe_s {
+	int setups, bodies, teardowns;
+	int setup_result, teardown_result;
+	struct fixture_probe_s *child;
+} fixture_probe_t;
+
+static int probe_setup(void *priv)
+{
+	fixture_probe_t *probe = priv;
+	probe->setups++;
+	return probe->setup_result;
+}
+
+static int probe_teardown(void *priv)
+{
+	fixture_probe_t *probe = priv;
+	probe->teardowns++;
+	return probe->teardown_result;
+}
+
+TESTP(fixture_parameter, int fail)
+{
+	START;
+	fixture_probe_t *probe = t_get_priv();
+	probe->bodies++;
+	EXPECT(!fail);
+	END;
+}
+
+TEST(fixture_parameters)
+{
+	SSTART;
+	RUNP_NAMED(fixture_parameter, "lf", 0);
+	RUNP_NAMED(fixture_parameter, "crlf", 1);
+	SEND;
+}
+
+TESTP(t_run_setup_failure, int teardown_result)
+{
+	START;
+	tdata_t saved	      = t_get_data();
+	char report[512]      = {0};
+	fixture_probe_t probe = {.setup_result = 1, .teardown_result = teardown_result};
+	char *filters[]	      = {"fixture_parameter_lf"};
+	char matched	      = 0;
+	t_set_data((tdata_t){.dst = DST_BUF(report), .filter_argc = 1, .filter_argv = filters, .filter_matched = &matched});
+	t_set_fixture((t_fixture_t){.setup = probe_setup, .teardown = probe_teardown, .priv = &probe});
+	int result  = t_run(test_fixture_parameters, 1);
+	tdata_t run = t_get_data();
+	t_set_data(saved);
+
+	EXPECT_EQ(result, 1);
+	EXPECT_EQ(probe.setups, 1);
+	EXPECT_EQ(probe.bodies, 0);
+	EXPECT_EQ(probe.teardowns, 1);
+	EXPECT_EQ(run.failed, 1);
+	EXPECT_EQ(run.passed, 0);
+	EXPECT_NOT_NULL(strstr(report, "FAIL fixture_parameter_lf"));
+	EXPECT_NOT_NULL(strstr(report, "setup failed"));
+	EXPECT_EQ(strstr(report, "teardown failed") != NULL, teardown_result);
+	END;
+}
+
+TEST(fixture_child)
+{
+	SSTART;
+	fixture_probe_t *parent = t_get_priv();
+	t_set_fixture((t_fixture_t){.teardown = probe_teardown, .priv = parent->child});
+	RUNP_NAMED(fixture_parameter, "child", 1);
+	SEND;
+}
+
+TEST(fixture_parent)
+{
+	SSTART;
+	RUNP_NAMED(fixture_parameter, "before", 0);
+	RUN(fixture_child);
+	RUNP_NAMED(fixture_parameter, "after", 0);
+	SEND;
+}
+
+TEST(t_run_scoped_fixture)
+{
+	START;
+	tdata_t saved	       = t_get_data();
+	char report[1024]      = {0};
+	fixture_probe_t child  = {0};
+	fixture_probe_t parent = {.child = &child};
+	t_set_data((tdata_t){.dst = DST_BUF(report)});
+	t_set_fixture((t_fixture_t){.setup = probe_setup, .teardown = probe_teardown, .priv = &parent});
+	int result  = t_run(test_fixture_parent, 1);
+	tdata_t run = t_get_data();
+	t_set_data(saved);
+
+	EXPECT_EQ(result, 1);
+	EXPECT_EQ(parent.setups, 2);
+	EXPECT_EQ(parent.bodies, 2);
+	EXPECT_EQ(parent.teardowns, 2);
+	EXPECT_EQ(child.setups, 0);
+	EXPECT_EQ(child.bodies, 1);
+	EXPECT_EQ(child.teardowns, 1);
+	EXPECT_EQ(run.failed, 1);
+	EXPECT_EQ(run.passed, 2);
+	EXPECT_NOT_NULL(strstr(report, "PASS fixture_parameter_before"));
+	EXPECT_NOT_NULL(strstr(report, "FAIL fixture_parameter_child"));
+	EXPECT_NOT_NULL(strstr(report, "PASS fixture_parameter_after"));
+	END;
+}
+
+TEST(t_run_named_parameter_filter)
+{
+	START;
+	tdata_t saved	      = t_get_data();
+	char report[512]      = {0};
+	fixture_probe_t probe = {0};
+	char *filters[]	      = {"fixture_parameter_crlf"};
+	char matched	      = 0;
+	t_set_data((tdata_t){.dst = DST_BUF(report), .filter_argc = 1, .filter_argv = filters, .filter_matched = &matched});
+	t_set_fixture((t_fixture_t){.setup = probe_setup, .teardown = probe_teardown, .priv = &probe});
+	int result = t_run(test_fixture_parameters, 1);
+	t_set_data(saved);
+
+	EXPECT_EQ(result, 1);
+	EXPECT_EQ(matched, 1);
+	EXPECT_EQ(probe.setups, 1);
+	EXPECT_EQ(probe.bodies, 1);
+	EXPECT_EQ(probe.teardowns, 1);
+	EXPECT_NOT_NULL(strstr(report, "FAIL fixture_parameter_crlf"));
+	EXPECT_NULL(strstr(report, "fixture_parameter_lf"));
+	END;
+}
+
 TEST(t_start_end)
 {
 	START;
@@ -467,7 +615,7 @@ TEST(t_end_failed_teardown)
 	START;
 	char buf[256] = {0};
 	tdata_t data  = t_get_data();
-	tdata_t tmp   = {.dst = DST_BUF(buf), .teardown = fail_teardown};
+	tdata_t tmp   = {.dst = DST_BUF(buf), .scope.fixture.teardown = fail_teardown};
 	t_set_data(tmp);
 	int result = t_end(1, "file", "test_func", 0);
 	tmp	   = t_get_data();
@@ -489,6 +637,7 @@ TEST(t_end_leak)
 	tmp.dst	     = DST_BUF(buf);
 	tmp.depth    = 1;
 	tmp.mem -= 1;
+	tmp.scope.name = NULL;
 	t_set_data(tmp);
 
 	int res;
@@ -638,7 +787,7 @@ TEST(t_finish)
 	tmp.filter_argc	   = 0;
 	tmp.filter_argv	   = NULL;
 	tmp.filter_matched = NULL;
-	tmp.filter_run_all = 0;
+	tmp.scope.filter_run_all = 0;
 
 	tmp.failed = 1;
 	tmp.buf	   = malloc(tmp.buf_size);
@@ -1478,10 +1627,16 @@ TEST(ctest)
 	RUN(t_run_filter_suite);
 	RUN(t_run_filter_suite_child);
 	RUN(t_run_filter_parent);
+	RUN(t_leave_restores_parent_filter);
+	RUN(t_leave_skipped_case);
 	RUN(t_filter_finish_unmatched);
 	RUN(t_priv);
 	RUN(t_setup_teardown);
 	RUN(t_start_end);
+	RUNP_NAMED(t_run_setup_failure, "cleanup_succeeds", 0);
+	RUNP_NAMED(t_run_setup_failure, "cleanup_fails", 1);
+	RUN(t_run_scoped_fixture);
+	RUN(t_run_named_parameter_filter);
 	RUN(t_end_failed_teardown);
 	RUN(t_end_leak);
 	RUN(t_cstart_cend);
