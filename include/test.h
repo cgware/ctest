@@ -24,12 +24,13 @@ typedef struct {
 typedef struct {
 	t_fixture_t fixture;
 	const char *name;
+	const char *label;
 	int filter_run_all;
 } t_scope_t;
 
 int t_enter(const char *name);
 void t_leave(int state);
-int t_scope_enter(t_scope_t *saved, const char *name);
+int t_scope_enter(t_scope_t *saved, const char *name, const char *label);
 void t_scope_leave(const t_scope_t *saved);
 
 void t_set_fixture(t_fixture_t fixture);
@@ -127,10 +128,10 @@ int t_expect_fstr_end(int passed, const char *file, const char *func, int line);
 	t_sstart(__func__)
 
 // Run test
-#define T_RUN_NAMED(_name, _call)                                                                                                          \
+#define T_RUN_CASE(_name, _label, _call)                                                                                                   \
 	do {                                                                                                                               \
 		t_scope_t _t_saved;                                                                                                        \
-		if (t_scope_enter(&_t_saved, _name)) {                                                                                     \
+		if (t_scope_enter(&_t_saved, (_name), (_label))) {                                                                         \
 			int _t_ret = (_call);                                                                                              \
 			t_scope_leave(&_t_saved);                                                                                          \
 			if (_t_ret > 0) {                                                                                                  \
@@ -141,10 +142,11 @@ int t_expect_fstr_end(int passed, const char *file, const char *func, int line);
 		}                                                                                                                          \
 	} while (0)
 
+#define T_RUN_NAMED(_name, _call)    T_RUN_CASE(_name, NULL, _call)
 #define T_RUN(_fn, _call)	     T_RUN_NAMED(#_fn, _call)
 #define RUN(_fn)		     T_RUN(_fn, test_##_fn())
 #define RUNP(_fn, ...)		     T_RUN(_fn, test_##_fn(__VA_ARGS__))
-#define RUNP_NAMED(_fn, _label, ...) T_RUN_NAMED(#_fn "_" _label, test_##_fn(__VA_ARGS__))
+#define RUNP_NAMED(_fn, _label, ...) T_RUN_CASE(#_fn, _label, test_##_fn(__VA_ARGS__))
 
 // Subtests end
 #define SEND return t_send(_spassed, _sfailed)

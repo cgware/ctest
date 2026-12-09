@@ -46,9 +46,9 @@ TEST(t_init_args)
 	tdata_t data = t_get_data();
 	tdata_t base = data;
 
-	base.filter_argc    = 0;
-	base.filter_argv    = NULL;
-	base.filter_matched = NULL;
+	base.filter_argc	  = 0;
+	base.filter_argv	  = NULL;
+	base.filter_matched	  = NULL;
 	base.scope.filter_run_all = 0;
 
 	char *args[] = {"ctest", "missing"};
@@ -169,9 +169,9 @@ static void t_test_filter(int argc, char **argv)
 		free(data.filter_matched);
 	}
 
-	data.filter_argc    = argc;
-	data.filter_argv    = argv;
-	data.filter_matched = NULL;
+	data.filter_argc	  = argc;
+	data.filter_argv	  = argv;
+	data.filter_matched	  = NULL;
 	data.scope.filter_run_all = 0;
 
 	if (argc > 0) {
@@ -227,13 +227,13 @@ TEST(t_run_filter_suite)
 	char buf[1024] = {0};
 	char *args[]   = {"ctest", "t_filter_suite"};
 
-	tmp.dst		   = DST_BUF(buf);
-	tmp.passed	   = 0;
-	tmp.failed	   = 0;
-	tmp.depth	   = 0;
-	tmp.filter_argc	   = 0;
-	tmp.filter_argv	   = NULL;
-	tmp.filter_matched = NULL;
+	tmp.dst			 = DST_BUF(buf);
+	tmp.passed		 = 0;
+	tmp.failed		 = 0;
+	tmp.depth		 = 0;
+	tmp.filter_argc		 = 0;
+	tmp.filter_argv		 = NULL;
+	tmp.filter_matched	 = NULL;
 	tmp.scope.filter_run_all = 0;
 
 	t_filter_calls = 0;
@@ -266,13 +266,13 @@ TEST(t_run_filter_suite_child)
 	char buf[1024] = {0};
 	char *args[]   = {"ctest", "t_filter_suite", "t_filter_suite_count"};
 
-	tmp.dst		   = DST_BUF(buf);
-	tmp.passed	   = 0;
-	tmp.failed	   = 0;
-	tmp.depth	   = 0;
-	tmp.filter_argc	   = 0;
-	tmp.filter_argv	   = NULL;
-	tmp.filter_matched = NULL;
+	tmp.dst			 = DST_BUF(buf);
+	tmp.passed		 = 0;
+	tmp.failed		 = 0;
+	tmp.depth		 = 0;
+	tmp.filter_argc		 = 0;
+	tmp.filter_argv		 = NULL;
+	tmp.filter_matched	 = NULL;
 	tmp.scope.filter_run_all = 0;
 
 	t_filter_calls = 0;
@@ -306,12 +306,12 @@ TEST(t_run_filter_parent)
 
 	char *args[] = {"ctest", "parent_child"};
 
-	tmp.passed	   = 0;
-	tmp.failed	   = 0;
-	tmp.depth	   = 0;
-	tmp.filter_argc	   = 0;
-	tmp.filter_argv	   = NULL;
-	tmp.filter_matched = NULL;
+	tmp.passed		 = 0;
+	tmp.failed		 = 0;
+	tmp.depth		 = 0;
+	tmp.filter_argc		 = 0;
+	tmp.filter_argv		 = NULL;
+	tmp.filter_matched	 = NULL;
 	tmp.scope.filter_run_all = 0;
 
 	t_filter_calls = 0;
@@ -382,14 +382,14 @@ TEST(t_filter_finish_unmatched)
 	char buf[1024] = {0};
 	char *args[]   = {"ctest", "missing"};
 
-	tmp.dst		   = DST_BUF(buf);
-	tmp.passed	   = 0;
-	tmp.failed	   = 0;
-	tmp.depth	   = 0;
-	tmp.buf		   = malloc(tmp.buf_size);
-	tmp.filter_argc	   = 0;
-	tmp.filter_argv	   = NULL;
-	tmp.filter_matched = NULL;
+	tmp.dst			 = DST_BUF(buf);
+	tmp.passed		 = 0;
+	tmp.failed		 = 0;
+	tmp.depth		 = 0;
+	tmp.buf			 = malloc(tmp.buf_size);
+	tmp.filter_argc		 = 0;
+	tmp.filter_argv		 = NULL;
+	tmp.filter_matched	 = NULL;
 	tmp.scope.filter_run_all = 0;
 
 	t_set_data(tmp);
@@ -512,8 +512,14 @@ TESTP(fixture_parameter, int fail)
 TEST(fixture_parameters)
 {
 	SSTART;
-	RUNP_NAMED(fixture_parameter, "lf", 0);
-	RUNP_NAMED(fixture_parameter, "crlf", 1);
+	static const struct {
+		const char *label;
+		int fail;
+	} cases[] = {{"lf", 0}, {"crlf", 1}};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+		RUNP_NAMED(fixture_parameter, cases[i].label, cases[i].fail);
+	}
 	SEND;
 }
 
@@ -589,21 +595,45 @@ TEST(t_run_scoped_fixture)
 	END;
 }
 
+TEST(t_run_named_parameter_table)
+{
+	START;
+	tdata_t saved	      = t_get_data();
+	char report[512]      = {0};
+	fixture_probe_t probe = {0};
+	t_set_data((tdata_t){.dst = DST_BUF(report)});
+	t_set_fixture((t_fixture_t){.setup = probe_setup, .teardown = probe_teardown, .priv = &probe});
+	int result  = t_run(test_fixture_parameters, 1);
+	tdata_t run = t_get_data();
+	t_set_data(saved);
+
+	EXPECT_EQ(result, 1);
+	EXPECT_EQ(probe.setups, 2);
+	EXPECT_EQ(probe.bodies, 2);
+	EXPECT_EQ(probe.teardowns, 2);
+	EXPECT_EQ(run.passed, 1);
+	EXPECT_EQ(run.failed, 1);
+	EXPECT_NOT_NULL(strstr(report, "PASS fixture_parameter_lf"));
+	EXPECT_NOT_NULL(strstr(report, "FAIL fixture_parameter_crlf"));
+	END;
+}
+
 TEST(t_run_named_parameter_filter)
 {
 	START;
 	tdata_t saved	      = t_get_data();
 	char report[512]      = {0};
 	fixture_probe_t probe = {0};
-	char *filters[]	      = {"fixture_parameter_crlf"};
-	char matched	      = 0;
-	t_set_data((tdata_t){.dst = DST_BUF(report), .filter_argc = 1, .filter_argv = filters, .filter_matched = &matched});
+	char *filters[]	      = {"fixture_parameter", "fixture_parameter_crlf"};
+	char matched[2]	      = {0};
+	t_set_data((tdata_t){.dst = DST_BUF(report), .filter_argc = 2, .filter_argv = filters, .filter_matched = matched});
 	t_set_fixture((t_fixture_t){.setup = probe_setup, .teardown = probe_teardown, .priv = &probe});
 	int result = t_run(test_fixture_parameters, 1);
 	t_set_data(saved);
 
 	EXPECT_EQ(result, 1);
-	EXPECT_EQ(matched, 1);
+	EXPECT_EQ(matched[0], 1);
+	EXPECT_EQ(matched[1], 1);
 	EXPECT_EQ(probe.setups, 1);
 	EXPECT_EQ(probe.bodies, 1);
 	EXPECT_EQ(probe.teardowns, 1);
@@ -813,11 +843,11 @@ TEST(t_finish)
 	tdata_t tdata = t_get_data();
 	tdata_t tmp   = tdata;
 
-	tmp.dst		   = DST_NONE();
-	tmp.wdst	   = WDST_NONE();
-	tmp.filter_argc	   = 0;
-	tmp.filter_argv	   = NULL;
-	tmp.filter_matched = NULL;
+	tmp.dst			 = DST_NONE();
+	tmp.wdst		 = WDST_NONE();
+	tmp.filter_argc		 = 0;
+	tmp.filter_argv		 = NULL;
+	tmp.filter_matched	 = NULL;
 	tmp.scope.filter_run_all = 0;
 
 	tmp.failed = 1;
@@ -1670,6 +1700,7 @@ TEST(ctest)
 	RUNP_NAMED(t_run_setup_failure, "cleanup_succeeds", 0);
 	RUNP_NAMED(t_run_setup_failure, "cleanup_fails", 1);
 	RUN(t_run_scoped_fixture);
+	RUN(t_run_named_parameter_table);
 	RUN(t_run_named_parameter_filter);
 	RUN(t_end_failed_teardown);
 	RUN(t_end_leak);

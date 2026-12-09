@@ -210,16 +210,6 @@ int t_init(int argc, char **argv)
 	return 0;
 }
 
-static int t_starts_with(const char *str, const char *prefix)
-{
-	while (*prefix) {
-		if (*str++ != *prefix++) {
-			return 0;
-		}
-	}
-	return 1;
-}
-
 static size_t t_strlen(const char *str)
 {
 	size_t len = 0;
@@ -229,21 +219,42 @@ static size_t t_strlen(const char *str)
 	return len;
 }
 
+typedef enum {
+	FILTER_NONE,
+	FILTER_PREFIX,
+	FILTER_EXACT,
+	FILTER_CHILD,
+} filter_match_t;
+
+static filter_match_t t_match_filter(const char *name, const char *label, const char *filter)
+{
+	for (;;) {
+		while (*name && *name == *filter) {
+			name++;
+			filter++;
+		}
+		if (!*filter) {
+			return *name || label ? FILTER_PREFIX : FILTER_EXACT;
+		}
+		if (*name || *filter != '_') {
+			return FILTER_NONE;
+		}
+		if (label == NULL) {
+			return FILTER_CHILD;
+		}
+		name  = label;
+		label = NULL;
+		filter++;
+	}
+}
+
 static int t_filter_has_child(int index)
 {
-	const char *filter = s_data.filter_argv[index];
-	size_t len	   = t_strlen(filter);
-
 	for (int i = 0; i < s_data.filter_argc; i++) {
-		if (i == index) {
-			continue;
-		}
-
-		if (t_starts_with(s_data.filter_argv[i], filter) && s_data.filter_argv[i][len] == '_') {
+		if (t_match_filter(s_data.filter_argv[index], NULL, s_data.filter_argv[i]) == FILTER_CHILD) {
 			return 1;
 		}
 	}
-
 	return 0;
 }
 
@@ -271,48 +282,34 @@ int t_finish(void)
 	return (int)s_data.failed;
 }
 
-static int t_should_run(const char *name)
+static int t_enter_case(const char *name, const char *label)
 {
+	int state = s_data.scope.filter_run_all;
 	if (s_data.filter_argc == 0 || name == NULL) {
-		return 1;
+		return state;
 	}
 
-	int run = s_data.scope.filter_run_all;
-
+	int run = state;
 	for (int i = 0; i < s_data.filter_argc; i++) {
-		const char *filter = s_data.filter_argv[i];
-
-		if (t_starts_with(name, filter)) {
+		filter_match_t match = t_match_filter(name, label, s_data.filter_argv[i]);
+		if (match == FILTER_PREFIX || match == FILTER_EXACT) {
 			s_data.filter_matched[i] = 1;
-			if (!t_filter_has_child(i) || name[t_strlen(filter)] == '\0') {
+			if (!t_filter_has_child(i)) {
+				s_data.scope.filter_run_all = 1;
+				run			    = 1;
+			} else if (match == FILTER_EXACT) {
 				run = 1;
 			}
-		}
-
-		if (t_starts_with(filter, name) && filter[t_strlen(name)] == '_') {
+		} else if (match == FILTER_CHILD) {
 			run = 1;
 		}
 	}
-
-	return run;
+	return run ? state : -1;
 }
 
 int t_enter(const char *name)
 {
-	if (!t_should_run(name)) {
-		return -1;
-	}
-
-	int state = s_data.scope.filter_run_all;
-	if (name != NULL) {
-		for (int i = 0; i < s_data.filter_argc; i++) {
-			if (t_starts_with(name, s_data.filter_argv[i]) && !t_filter_has_child(i)) {
-				s_data.scope.filter_run_all = 1;
-				break;
-			}
-		}
-	}
-	return state;
+	return t_enter_case(name, NULL);
 }
 
 void t_leave(int state)
@@ -322,14 +319,15 @@ void t_leave(int state)
 	}
 }
 
-int t_scope_enter(t_scope_t *saved, const char *name)
+int t_scope_enter(t_scope_t *saved, const char *name, const char *label)
 {
 	*saved = s_data.scope;
-	if (t_enter(name) < 0) {
+	if (t_enter_case(name, label) < 0) {
 		return 0;
 	}
 
-	s_data.scope.name = name;
+	s_data.scope.name  = name;
+	s_data.scope.label = label;
 	return 1;
 }
 
@@ -344,7 +342,7 @@ int t_run_named(test_fn fn, const char *name, int print)
 	wdst_t wdst = {0};
 
 	t_scope_t saved;
-	if (!t_scope_enter(&saved, name)) {
+	if (!t_scope_enter(&saved, name, NULL)) {
 		return -1;
 	}
 
@@ -377,9 +375,11 @@ int t_start(void)
 	return s_data.scope.fixture.setup ? s_data.scope.fixture.setup(s_data.scope.fixture.priv) : 0;
 }
 
-static const char *t_display_name(const char *func)
+static void t_print_name(const char *prefix, const char *func, const char *suffix)
 {
-	return s_data.scope.name ? s_data.scope.name : func + sizeof(TEST_PREFIX) - 1;
+	const char *name  = s_data.scope.name ? s_data.scope.name : func + sizeof(TEST_PREFIX) - 1;
+	const char *label = s_data.scope.label;
+	t_printf("%s%s%s%s%s\n", prefix, name, label ? "_" : "", label ? label : "", suffix);
 }
 
 int t_end(int passed, const char *file, const char *func, int line)
@@ -400,7 +400,7 @@ int t_end(int passed, const char *file, const char *func, int line)
 	pvr();
 
 	if (s_data.mem != s_data.mem_stats.mem) {
-		t_printf("\033[0;31mLEAK %s\033[0m\n", t_display_name(func));
+		t_print_name("\033[0;31mLEAK ", func, "\033[0m");
 
 		for (int i = 0; i < s_data.depth; i++) {
 			pv();
@@ -413,7 +413,7 @@ int t_end(int passed, const char *file, const char *func, int line)
 		return 1;
 	}
 
-	t_printf("\033[0;32mPASS %s\033[0m\n", t_display_name(func));
+	t_print_name("\033[0;32mPASS ", func, "\033[0m");
 
 	s_data.passed++;
 	return 0;
@@ -445,7 +445,7 @@ void t_sstart(const char *func)
 		pvr();
 	}
 
-	t_printf("%s\n", t_display_name(func));
+	t_print_name("", func, "");
 	s_data.depth++;
 }
 
@@ -541,7 +541,7 @@ static void print_header(int passed, const char *file, const char *func, int lin
 			pv();
 		}
 		pvr();
-		t_printf("\033[0;31mFAIL %s\033[0m\n", t_display_name(func));
+		t_print_name("\033[0;31mFAIL ", func, "\033[0m");
 	}
 
 	for (int i = 0; i < s_data.depth; i++) {
